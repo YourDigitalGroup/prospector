@@ -37,6 +37,9 @@ $unopened = Notices::unopenedCount($scopeUserId);
 // late or missing email still leaves something to see.
 $followUps = Auth::id() !== null ? \Prospector\Reminders::dueCount((int) Auth::id()) : 0;
 
+// People who wrote back since their lead was last opened.
+$newReplies = \Prospector\Replies::newCount($scopeUserId);
+
 $nav = [
     'Prospect' => [
         ['path' => '/dashboard', 'label' => 'Home', 'icon' => 'home'],
@@ -45,6 +48,11 @@ $nav = [
     'Pipeline' => [
         ['path' => '/runs', 'label' => 'Daily batches', 'icon' => 'zap'],
         ['path' => '/outreach', 'label' => 'Outreach', 'icon' => 'mail', 'count' => $dueEmails > 0 ? $dueEmails : null],
+    ],
+    'Email' => [
+        ['path' => '/emails', 'label' => 'Emails', 'icon' => 'mail'],
+        ['path' => '/templates', 'label' => 'Templates', 'icon' => 'copy'],
+        ['path' => '/signature', 'label' => 'Signature', 'icon' => 'edit'],
     ],
     // The GoHighLevel workspace. Its own group because these are the screens
     // Billy and Darren live in once a lead is in play, not somewhere they dip
@@ -99,7 +107,7 @@ $active = static function (string $path) use ($currentPath): bool {
          installed in a subdirectory and a relative fetch from /leads/12 would
          go to /leads/attachments. */ ?>
 <?php $viewer = Auth::viewer(); ?>
-<body data-attach-endpoint="<?= View::e(View::url('attachments')) ?>"<?= $viewer !== null ? ' class="is-viewing-as"' : '' ?>>
+<body data-attach-endpoint="<?= View::e(View::url('attachments')) ?>" data-image-endpoint="<?= View::e(View::url('attachments/image')) ?>"<?= $viewer !== null ? ' class="is-viewing-as"' : '' ?>>
 <?php if ($viewer !== null): ?>
     <?php /* Fixed to the bottom of the window so it is on every screen and at
              every scroll position — the one thing that must not be missed is
@@ -181,6 +189,13 @@ $active = static function (string $path) use ($currentPath): bool {
                        title="Leads nobody has opened yet">
                         <?php $name = 'zap'; $size = 13; require __DIR__ . '/partials/icon.php'; ?>
                         <?= (int) $unopened ?> unopened
+                    </a>
+                <?php endif; ?>
+                <?php if ($newReplies > 0): ?>
+                    <a class="pill pill-reply" href="<?= View::e(View::url('leads', ['replied' => '1'])) ?>"
+                       title="People who have written back since you last opened their lead">
+                        <?php $name = 'mail'; $size = 13; require __DIR__ . '/partials/icon.php'; ?>
+                        <?= (int) $newReplies ?><span class="pill-long"> new <?= $newReplies === 1 ? 'reply' : 'replies' ?></span>
                     </a>
                 <?php endif; ?>
                 <?php if ($followUps > 0): ?>

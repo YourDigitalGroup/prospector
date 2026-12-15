@@ -293,6 +293,39 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         path = url.path
 
+        # Test scaffolding: the contact writes back. Before the auth check,
+        # like /__state. {"contactId": "...", "body": "...", "date": "...",
+        # "direction": "inbound"} — date may be ISO or epoch milliseconds, the
+        # way GoHighLevel sends either; "withDirection": false leaves
+        # lastMessageDirection off the conversation, as some responses do.
+        if path == "/__inbound":
+            payload = self.body()
+            cid = payload.get("contactId", "")
+            with LOCK:
+                conversation = next((c for c in STATE["conversations"] if c["contactId"] == cid), None)
+                if conversation is None:
+                    conversation = {
+                        "id": f"conv{len(STATE['conversations']) + 1}", "contactId": cid,
+                        "fullName": "", "email": "", "unreadCount": 0,
+                    }
+                    STATE["conversations"].append(conversation)
+                direction = payload.get("direction", "inbound")
+                date = payload.get("date", "2026-08-12T10:00:00Z")
+                conversation["lastMessageBody"] = payload.get("body", "")
+                conversation["lastMessageDate"] = date
+                if payload.get("withDirection", True):
+                    conversation["lastMessageDirection"] = direction
+                else:
+                    conversation.pop("lastMessageDirection", None)
+                conversation["unreadCount"] = conversation.get("unreadCount", 0) + 1
+                STATE["messages"].setdefault(conversation["id"], []).insert(0, {
+                    "id": f"m{len(STATE['messages'].get(conversation['id'], [])) + 1}",
+                    "direction": direction, "messageType": "Email",
+                    "body": payload.get("body", ""),
+                    "dateAdded": date if isinstance(date, str) else "2026-08-12T10:00:00Z",
+                })
+            return self.send_json({"ok": True, "conversationId": conversation["id"]})
+
         if not self.authorised():
             return self.deny("Invalid Private Integration token.")
 
@@ -380,6 +413,8 @@ class Handler(BaseHTTPRequestHandler):
                     "dateAdded": "2026-08-12T09:00:00Z",
                 })
                 conversation["lastMessageBody"] = payload.get("message", "")
+                conversation["lastMessageDirection"] = "outbound"
+                conversation["lastMessageDate"] = "2026-08-12T09:00:00Z"
             return self.send_json({"messageId": "sent", "conversationId": conversation["id"]})
 
         if path == "/opportunities/":

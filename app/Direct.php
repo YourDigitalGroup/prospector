@@ -179,46 +179,12 @@ final class Direct
             $client->updateContact($contactId, ['email' => (string) $lead['email']]);
         }
 
-        $signature = Signature::forUser($owner);
-        $wantsSignature = ($message['signature'] ?? true) !== false;
-
-        // Merge variables resolve against this lead, so one message written
-        // once becomes a different message per recipient. Subject too — a
-        // subject line is the most useful place for a company name.
-        $subject = Merge::render(trim((string) ($message['subject'] ?? '')), $lead, $signature);
-        if ($channel === 'Email' && $subject === '') {
-            $subject = self::defaultSubject($lead);
-        }
-
-        $body = Merge::render($body, $lead, $signature);
-
-        $outgoing = $body;
-        $html = null;
-        $attachments = [];
-
-        if ($channel === 'Email') {
-            $attachments = Attachment::urls($message['attachments'] ?? []);
-
-            // A signature belongs on an email and not on a text, where it would
-            // eat most of the message and read as a machine wrote it.
-            $signatureText = $wantsSignature ? Signature::text($signature) : '';
-            $signatureHtml = $wantsSignature ? Signature::html($signature) : '';
-
-            // The text part is derived from the cleaned HTML rather than being
-            // a second thing to write, so the two cannot drift apart.
-            $outgoing = RichText::toText($body);
-            if ($signatureText !== '') {
-                $outgoing = rtrim($outgoing) . "\n\n" . $signatureText;
-            }
-
-            $html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;">'
-                . $body
-                . '</div>'
-                . ($signatureHtml !== ''
-                    ? '<div style="padding-top:18px;margin-top:16px;border-top:1px solid #e3e7ec;">'
-                        . $signatureHtml . '</div>'
-                    : '');
-        }
+        $built = self::build($lead, ['channel' => $channel, 'body' => $body] + $message, $owner);
+        $subject = $built['subject'];
+        $body = $built['body'];
+        $outgoing = $built['text'];
+        $html = $built['html'];
+        $attachments = $built['attachments'];
 
         $result = $client->sendMessage(
             $contactId,
@@ -266,6 +232,87 @@ final class Direct
     }
 
     /**
+     * The email exactly as this lead will receive it.
+     *
+     * The one place a message becomes an email: merge variables resolved
+     * against this lead, the signature added, the HTML wrapped, the plain-text
+     * part derived. send() uses it, and so do the preview and the test send,
+     * which is the point — what you look through before pressing send is built
+     * by the same code as what goes out, not a lookalike of it.
+     *
+     * @param array<string, mixed>      $lead
+     * @param array<string, mixed>      $message subject, body (HTML), channel, signature, attachments
+     * @param array<string, mixed>|null $owner   defaults to the lead's owner
+     * @return array{subject: string, body: string, text: string, html: ?string, attachments: list<string>, unresolved: list<string>}
+     */
+    public static function build(array $lead, array $message, ?array $owner = null): array
+    {
+        $owner ??= Users::find((int) $lead['user_id']);
+        $channel = self::channel((string) ($message['channel'] ?? 'Email'));
+
+        $body = $channel === 'Email'
+            ? RichText::clean((string) ($message['body'] ?? ''))
+            : trim((string) ($message['body'] ?? ''));
+
+        $signature = Signature::forUser($owner);
+        $wantsSignature = ($message['signature'] ?? true) !== false && ($message['signature'] ?? true) !== '0';
+
+        // Merge variables resolve against this lead, so one message written
+        // once becomes a different message per recipient. Subject too — a
+        // subject line is the most useful place for a company name.
+        $subject = Merge::render(trim((string) ($message['subject'] ?? '')), $lead, $signature);
+        if ($channel === 'Email' && $subject === '') {
+            $subject = self::defaultSubject($lead);
+        }
+
+        $body = Merge::render($body, $lead, $signature);
+
+        // Anything still in braces is a variable nobody defined — usually a
+        // typo. Merge leaves those visible on purpose; this names them so the
+        // preview can say so before a prospect reads "Hi {{contact.frist_name}}".
+        preg_match_all('/\{\{\s*([a-z0-9_.]+)\s*\}\}/i', $subject . ' ' . $body, $m);
+        $unresolved = array_values(array_unique($m[1]));
+
+        if ($channel !== 'Email') {
+            return ['subject' => $subject, 'body' => $body, 'text' => $body, 'html' => null, 'attachments' => [], 'unresolved' => $unresolved];
+        }
+
+        $attachments = Attachment::urls(array_values(array_filter(
+            (array) ($message['attachments'] ?? []),
+            'is_string'
+        )));
+
+        // A signature belongs on an email and not on a text, where it would
+        // eat most of the message and read as a machine wrote it.
+        $signatureText = $wantsSignature ? Signature::text($signature) : '';
+        $signatureHtml = $wantsSignature ? Signature::html($signature) : '';
+
+        // The text part is derived from the cleaned HTML rather than being a
+        // second thing to write, so the two cannot drift apart.
+        $text = RichText::toText($body);
+        if ($signatureText !== '') {
+            $text = rtrim($text) . "\n\n" . $signatureText;
+        }
+
+        $html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;">'
+            . $body
+            . '</div>'
+            . ($signatureHtml !== ''
+                ? '<div style="padding-top:18px;margin-top:16px;border-top:1px solid #e3e7ec;">'
+                    . $signatureHtml . '</div>'
+                : '');
+
+        return [
+            'subject' => $subject,
+            'body' => $body,
+            'text' => $text,
+            'html' => $html,
+            'attachments' => $attachments,
+            'unresolved' => $unresolved,
+        ];
+    }
+
+    /**
      * The default subject, when nobody typed one.
      *
      * Their company rather than ours: a subject line that opens with the
@@ -276,86 +323,6 @@ final class Direct
     public static function defaultSubject(array $lead): string
     {
         return mb_substr((string) $lead['company'], 0, 190);
-    }
-
-    /**
-     * Send the same message to a list of leads, one message each.
-     *
-     * One message each rather than one message to many: every recipient sees
-     * only their own address, merge variables resolve to their own details, and
-     * a failure on one lead does not take the rest down. GoHighLevel's
-     * conversation model is per contact anyway, so there is no bulk endpoint to
-     * use even if that were wanted.
-     *
-     * Deliberately *not* silent about the ones that did not go. A bulk send
-     * that reports "sent to 40" while eight bounced off a missing address is
-     * worse than one that says 32 and names the reasons.
-     *
-     * @param list<array<string, mixed>> $leads
-     * @param array<string, mixed>       $message
-     * @return array{sent: int, failed: int, reasons: array<string, int>}
-     */
-    public static function sendMany(array $leads, array $message, ?int $actorId = null): array
-    {
-        $sent = 0;
-        $failed = 0;
-        $reasons = [];
-
-        foreach ($leads as $lead) {
-            // No 'to' override in a bulk send: it would mean sending forty
-            // people's mail to one address.
-            unset($message['to']);
-
-            $result = self::send($lead, $message, $actorId);
-
-            if ($result['ok']) {
-                $sent++;
-                continue;
-            }
-
-            $failed++;
-            $reason = $result['message'];
-            $reasons[$reason] = ($reasons[$reason] ?? 0) + 1;
-        }
-
-        return ['sent' => $sent, 'failed' => $failed, 'reasons' => $reasons];
-    }
-
-    /**
-     * Which of these leads can actually be emailed, and why the rest cannot.
-     *
-     * Answered before anyone writes anything, so the compose screen can say
-     * "38 of the 45 you picked" rather than reporting seven failures after the
-     * fact.
-     *
-     * @param list<array<string, mixed>> $leads
-     * @return array{ready: list<array<string, mixed>>, blocked: array<string, int>}
-     */
-    public static function triage(array $leads): array
-    {
-        $ready = [];
-        $blocked = [];
-
-        foreach ($leads as $lead) {
-            $owner = Users::find((int) $lead['user_id']);
-            $available = self::available($owner);
-
-            if (!$available['ok']) {
-                $blocked[$available['reason']] = ($blocked[$available['reason']] ?? 0) + 1;
-                continue;
-            }
-
-            $reachable = self::reachable($lead, 'Email');
-
-            if (!$reachable['ok']) {
-                $blocked[$reachable['reason']] = ($blocked[$reachable['reason']] ?? 0) + 1;
-                continue;
-            }
-
-            $ready[] = $lead;
-        }
-
-        return ['ready' => $ready, 'blocked' => $blocked];
     }
 
     /**

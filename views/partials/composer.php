@@ -22,6 +22,9 @@ use Prospector\Support\View;
  * @var string      $id            unique per instance, since two of these can be on one page
  * @var string|null $signatureHtml rendered signature, or '' for none
  * @var string|null $signatureLink where to go and set one up
+ * @var list<string>|null $initialAttachments stored attachment paths to start with
+ * @var bool|null   $hideAttachments leave the attachment picker out
+ * @var string|null $initialBody   cleaned HTML to start the box with (a template, a saved draft)
  */
 
 $composerId = $id;
@@ -51,15 +54,23 @@ $limits = Attachment::limits();
             <span class="tool-sep"></span>
             <button type="button" class="tool" data-format="insertUnorderedList" title="Bulleted list" aria-label="Bulleted list">&bull;&nbsp;&ndash;</button>
             <button type="button" class="tool" data-format="createLink" title="Add a link" aria-label="Add a link">&#128279;</button>
+            <?php /* A picture in the body, as opposed to a file attached. Pasting
+                     or dropping one onto the message does the same thing. */ ?>
+            <button type="button" class="tool" data-insert-image title="Add a picture to the message (or paste one in)" aria-label="Add a picture">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            </button>
+            <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-image-input hidden>
             <button type="button" class="tool" data-format="removeFormat" title="Clear formatting" aria-label="Clear formatting">&#10005;</button>
         </div>
     </div>
 
     <div class="composer" id="<?= View::e($composerId) ?>-editor" contenteditable="true" role="textbox"
          aria-multiline="true" data-composer="<?= View::e($composerId) ?>"
-         data-placeholder="Good talking on Tuesday — here is the one-pager I mentioned."></div>
+         data-placeholder="Good talking on Tuesday — here is the one-pager I mentioned."
+         <?php if (($initialBody ?? '') !== ''): ?>data-initial<?php endif; ?>><?= $initialBody ?? '' ?></div>
 
-    <input type="hidden" name="body" data-composer-value="<?= View::e($composerId) ?>">
+    <input type="hidden" name="body" data-composer-value="<?= View::e($composerId) ?>" value="<?= View::e($initialBody ?? '') ?>">
+    <div class="hint">Paste or drop a picture straight into the message to put it in the body. Use Attachments below for files they download.</div>
 </div>
 
 <div class="field">
@@ -84,16 +95,29 @@ $limits = Attachment::limits();
     </div>
 </div>
 
+<?php if (empty($hideAttachments)): ?>
 <div class="field">
     <div class="composer-head">
         <label>Attachments</label>
         <span class="dim small"><?= (int) $limits['files'] ?> max, <?= (int) $limits['megabytes'] ?>MB each</span>
     </div>
-    <ul class="attach-list" data-attach-list="<?= View::e($composerId) ?>"></ul>
+    <ul class="attach-list" data-attach-list="<?= View::e($composerId) ?>">
+        <?php foreach ($initialAttachments ?? [] as $path): ?>
+            <?php if (Attachment::exists((string) $path)): ?>
+                <li class="attach-row">
+                    <span><?= View::e(basename((string) $path)) ?></span>
+                    <input type="hidden" name="attachments[]" value="<?= View::e((string) $path) ?>">
+                    <button type="button" class="linkish" data-attach-remove>Remove</button>
+                </li>
+            <?php endif; ?>
+        <?php endforeach; ?>
+    </ul>
     <input type="file" class="attach-input" data-attach-input="<?= View::e($composerId) ?>"
            accept="<?= View::e(Attachment::accept()) ?>" multiple>
     <div class="hint"><?= View::e(implode(', ', $limits['extensions'])) ?>. Uploaded when you pick them.</div>
 </div>
+
+<?php endif; ?>
 
 <?php if (($signatureHtml ?? '') !== ''): ?>
     <details class="signature-preview">

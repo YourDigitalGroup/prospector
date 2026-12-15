@@ -22,6 +22,7 @@ use Prospector\Users;
  * @var list<array{key: string, label: string, count: int, rate: int|null, link: array<string, string>}> $funnel
  * @var list<array<string, mixed>> $owners
  * @var list<array{user: array<string, mixed>, run: array<string, mixed>|null}> $todaysRuns
+ * @var list<array<string, mixed>> $replies  people who wrote back, not yet read
  * @var string $scheduleText
  * @var array<string, mixed>|null $currentUser
  * @var string $csrf
@@ -178,6 +179,33 @@ $funnelTop = max(1, (int) ($funnel[0]['count'] ?? 1));
         </div>
     <?php endforeach; ?>
 </section>
+
+<?php /* ------------------------------------------------ replies
+         First, above everything: somebody answering is the best thing that
+         can happen in a day of outreach, and the one most worth not missing. */ ?>
+<?php if ($replies !== []): ?>
+    <section class="card dash-replies reveal" style="--i:5" aria-label="New replies">
+        <div class="card-head">
+            <h2>They wrote back</h2>
+            <a class="small" href="<?= View::e(View::url('leads', ['replied' => '1'] + $ownerParam)) ?>">All new replies</a>
+        </div>
+        <ul class="reply-list">
+            <?php foreach ($replies as $reply): ?>
+                <li>
+                    <a class="reply-row" href="<?= View::e(View::url('leads/' . (int) $reply['id'])) ?>#thread">
+                        <span class="reply-dot" aria-hidden="true"></span>
+                        <span class="reply-who">
+                            <strong><?= View::e(trim((string) ($reply['decision_maker'] ?? '')) ?: (string) $reply['company']) ?></strong>
+                            <?php if (trim((string) ($reply['decision_maker'] ?? '')) !== ''): ?><span class="dim"> · <?= View::e((string) $reply['company']) ?></span><?php endif; ?>
+                        </span>
+                        <span class="reply-text"><?= View::e((string) ($reply['reply_excerpt'] ?? '') ?: 'Open to read it') ?></span>
+                        <span class="reply-when"><?= View::e(Leads::sinceLabel((string) $reply['reply_at'])) ?></span>
+                    </a>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    </section>
+<?php endif; ?>
 
 <div class="dash-main">
 

@@ -569,6 +569,27 @@ Every change goes on the lead's history with what it was — *contact: darren �
 cleared (was wrong@example.com)* — so a bad edit can be seen and put back. Anyone who can see a lead
 can edit it; nobody can edit somebody else's.
 
+### Finding it on Google
+
+The new-lead form starts with **Find it on Google**: type the business (and the
+town, for a common name), press Find, and pick the right listing. Its website,
+main phone, town, state and category fill in whatever is still blank — anything
+already typed is left alone — and the listing itself is kept on the lead:
+address, Google category, rating, review count and a link to the Business
+Profile, shown on the lead page.
+
+With a **Google Places API key** under Settings it reads Google's own listing
+data (Places API (New) text search — instant, about 3 cents a search). Without
+one, Claude finds the listing with web search: slower, but no Google account
+needed. `PROSPECTOR_PLACES_BASE` points it at a stand-in (`tests/mock_places.py`)
+and, like the other overrides, is environment-only.
+
+**Then it digs.** With an Anthropic key set, saving a lead starts a dig straight
+away in the background — the decision maker, their email, a direct line,
+LinkedIn — told where the business is from its listing. Results appear on the
+lead page to accept or not, as with a dig started by hand; nothing is written
+without someone accepting it.
+
 ### Uploading a list by hand
 
 **Leads → Upload leads** takes a CSV or a JSON array. Header names are matched loosely, so
@@ -844,22 +865,58 @@ as inferred, and sending to it does not make it verified.
 
 A lead with no address and no phone gets an explanation rather than a box.
 
-### Emailing several at once
+### Emailing a list
 
-Tick leads on the list and press **Send an email**. One message is written and
-one message is sent *per person* — each recipient sees only their own address,
-and merge variables resolve against their own record. GoHighLevel's conversation
-model is per contact anyway, so there is no bulk endpoint to use even if that
-were wanted.
+Tick leads on the list, press **Send an email**, and pick a template (or a blank
+email). Then three steps, each its own page, so the back button works and a
+refresh never sends anything:
 
-Leads that cannot be reached are named rather than counted silently: the flash
-says "3 emails are going out now. 1 skipped — no email address on file." A bulk
-send that reports success while eight bounced off a missing address is worse
-than one that says what happened.
+1. **Write** — the subject and message, starting from the template if one was
+   picked. **Save as a template** keeps it for next time.
+2. **Preview & test** — every email, one at a time, exactly as each person will
+   get it: their name in the greeting, their company in the subject, the
+   pictures, the attachments, the signature. The list on the left flags the
+   ones worth stopping on: *Won't send* (no address), *Has a blank* (a misspelt
+   variable that would arrive as `{{contact.frist_name}}`), *Guessed address*,
+   *Edited*. Arrow keys page through. From here you can:
+   - **Edit this one** — fix one person's email. It opens with their details
+     already filled in, and stays theirs: changing the shared message later
+     does not undo it.
+   - **Take off this send** — and put back on.
+   - **Send a test** — to up to ten addresses at once, filled in with that
+     person's details, or one test for each of the first ten people so you can
+     see the details change. Tests go through Prospector's own mail (Settings →
+     Email delivery) marked `[Test]`, so nothing lands in anyone's GoHighLevel
+     conversations. The addresses are remembered.
+3. **Send** — asks once, then each email goes **on its own, from the sender to
+   that one person**: no CC, no BCC, no other address in it. The page becomes
+   the record of what went, filling in as each one sends. Each recipient is
+   claimed before it is sent, so a double click or a second tab cannot send
+   anyone the same email twice.
 
-The send is backgrounded. Forty sends are forty round trips, and the request
-would time out somewhere in the twenties leaving nobody able to say which of
-them went.
+The preview, the test and the real send are all built by `Direct::build`, so
+what you look through is what goes out, not a lookalike of it. Past sends and
+drafts are under **Email → Emails**.
+
+### Templates
+
+**Email → Templates**. A name, a subject, a message (pictures and variables
+included) and attachments. Yours alone unless you tick **Share with the team**;
+a shared one can be used by anyone but changed only by its author (or an
+admin). A send copies the template's words when it is picked, so editing a
+template never changes an email already being prepared. Templates are also
+offered in the one-off **Send email** dialog on a lead.
+
+### Pictures in the message
+
+The composer's picture button, or paste or drop one straight into the message.
+Each is uploaded as it goes in, then **re-encoded with GD** (anything hidden in
+the file does not survive), brought down to 1200px wide at most, and served
+from `assets/uploads/images/` by absolute URL, because mail clients refuse
+embedded `data:` images. `RichText` keeps only pictures hosted on this site
+that really exist: a third-party image is a tracking pixel waiting to happen,
+and one that moves later leaves a broken box in every inbox it went to.
+Attachments are unchanged: files they download, linked from the email.
 
 ### Merge variables
 
@@ -901,7 +958,7 @@ land under a random directory rather than a random name, so the recipient saves
 
 ### Signatures
 
-Each person sets their own under **GoHighLevel → Connection**: name, title, company, phone, email,
+Each person sets their own under **Email → Signature** (it is also on **GoHighLevel → Connection**): name, title, company, phone, email,
 website, one free line, and a logo or headshot. Per user, because three sellers sharing one
 signature would be worse than none. A text never gets one — it would eat the message — and cadence
 copy writes its own sign-off, so this does not touch it.
@@ -938,6 +995,23 @@ said to this person". Anything sent from the lead screen or from a cadence appea
 
 The Inbox filters by channel and by unread, and links each conversation back to the lead it belongs
 to instead of being a dead end.
+
+### Replies
+
+Replies land in the seller's GoHighLevel conversations, so Prospector looks
+there every few minutes — from the scheduled webhook, and after signed-in page
+loads, like reminders. A conversation whose latest message came from the
+contact, on a lead Prospector knows, is recorded on that lead:
+
+- **Replied: …** on its timeline, with the first line of what they said;
+- a green **Replied** tag on the list (filled while unread, outlined after),
+  which goes once someone gets back to them;
+- **N new replies** in the top bar, and **They wrote back** at the top of Home.
+
+Opening the lead marks it read. Nothing else changes: a reply can be "not
+interested" as easily as "call me Thursday", so what it means is the seller's
+call. The first look at an account finds every old conversation too; replies
+more than two weeks old go on the timeline without lighting up the count.
 
 ### The bulk bar
 
@@ -1092,6 +1166,8 @@ node tests/sticky_filters.js    # filters that survive leaving the page, until c
 node tests/followups.js         # reminders, Show contacted and sticky verticals, as Darren
 node tests/home.js              # Home worked like a seller works it, phone and reduced motion included
 node tests/view_as.js           # an admin viewing as Darren: his view, read-only, and the way back
+node tests/email_sends.js       # emailing a list end to end, replies, Find it on Google (starts its own mocks)
+php tests/emails.php            # pictures, one person's email, sending once, tests, templates, replies, listings
 ```
 
 `bulk_bar.js` is the odd one out, in JavaScript, because what it guards against lived in
