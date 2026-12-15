@@ -343,6 +343,24 @@ if (!empty($lead['evidence'])) {
                         <?php else: ?><span class="muted">—</span><?php endif; ?>
                     </dd>
 
+                    <?php if (!empty($lead['address'])): ?>
+                        <dt>Address</dt>
+                        <dd><?= View::e((string) $lead['address']) ?></dd>
+                    <?php endif; ?>
+
+                    <?php if (!empty($lead['gbp_url']) || !empty($lead['gbp_category']) || !empty($lead['gbp_rating'])): ?>
+                        <dt>Google</dt>
+                        <dd>
+                            <?php if (!empty($lead['gbp_category'])): ?><?= View::e((string) $lead['gbp_category']) ?><?php endif; ?>
+                            <?php if (!empty($lead['gbp_rating'])): ?>
+                                <?= !empty($lead['gbp_category']) ? ' · ' : '' ?>&#9733; <?= View::e((string) $lead['gbp_rating']) ?><?= !empty($lead['gbp_reviews']) ? ' (' . (int) $lead['gbp_reviews'] . ' reviews)' : '' ?>
+                            <?php endif; ?>
+                            <?php if (!empty($lead['gbp_url'])): ?>
+                                · <a href="<?= View::e((string) $lead['gbp_url']) ?>" target="_blank" rel="noopener noreferrer">Business Profile</a>
+                            <?php endif; ?>
+                        </dd>
+                    <?php endif; ?>
+
                     <dt>Source</dt>
                     <dd><?= View::e($lead['source'] ?? '—') ?></dd>
 
@@ -786,6 +804,20 @@ if (!empty($lead['evidence'])) {
                             </div>
                         </div>
 
+                        <?php if (!empty($emailTemplates)): ?>
+                            <div class="field">
+                                <label for="send-template">Start from a template</label>
+                                <select id="send-template" data-fill-template="send">
+                                    <option value="">None — write it here</option>
+                                    <?php foreach ($emailTemplates as $template): ?>
+                                        <option value="<?= (int) $template['id'] ?>"><?= View::e($template['name']) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <script type="application/json" data-templates-for="send"><?= json_encode($emailTemplates, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+                                <div class="hint">Details like their first name are filled in when it sends.</div>
+                            </div>
+                        <?php endif; ?>
+
                         <div class="field">
                             <label for="send-subject">Subject</label>
                             <input type="text" id="send-subject" name="subject" maxlength="255"
@@ -794,7 +826,7 @@ if (!empty($lead['evidence'])) {
 
                         <?php
                         $id = 'send';
-                        $signatureLink = View::url('ghl/connect', $isAdmin ? ['user_id' => (int) $lead['user_id']] : []);
+                        $signatureLink = View::url('signature', $isAdmin ? ['user_id' => (int) $lead['user_id']] : []);
                         require __DIR__ . '/partials/composer.php';
                         ?>
 
@@ -847,7 +879,7 @@ if (!empty($lead['evidence'])) {
         <?php endif; ?>
 
         <?php if ($lead['ghl_contact_id'] !== null): ?>
-            <div class="card">
+            <div class="card" id="thread">
                 <div class="card-head">
                     <h2>Conversation</h2>
                     <span class="dim small">

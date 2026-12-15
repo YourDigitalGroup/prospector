@@ -103,6 +103,7 @@ final class Controller
             // variables, and the page would silently get those instead.
             'scopeUser' => $scope,
             'queue' => \Prospector\Dashboard::queue($scope),
+            'replies' => \Prospector\Replies::recent($scope),
             'board' => \Prospector\Dashboard::scoreboard($scope),
             'upcoming' => \Prospector\Dashboard::upcoming($scope),
             'funnel' => \Prospector\Dashboard::funnel($scope),
@@ -229,12 +230,8 @@ final class Controller
             // hid actions that would have worked perfectly well.
             'ghlReady' => GoHighLevel::forUser(self::scopedOwner()) !== null,
             'workflows' => self::workflowsForBulk(),
-            // The bulk composer shows the sender's own signature. Scoped to the
-            // owner being looked at, so an admin filtered to Darren previews
-            // Darren's sign-off rather than their own.
-            'bulkSignatureHtml' => \Prospector\Signature::html(
-                \Prospector\Signature::forUser(self::scopedOwner())
-            ),
+            // Offered when "Send an email" is pressed on ticked leads.
+            'emailTemplates' => \Prospector\Templates::visibleTo(Auth::user()),
             'digest' => \Prospector\Notices::digest(self::scopeUserId()),
         ]);
     }
@@ -358,6 +355,8 @@ final class Controller
         // Not when an admin is viewing as the owner: they have not seen it.
         if (!Auth::isViewingAs()) {
             Leads::markOpened($id, Auth::id());
+            // Opening the lead is reading the reply: the count clears.
+            \Prospector\Replies::markSeen($id, Auth::id());
         }
 
         self::renderLead($lead);
@@ -376,7 +375,20 @@ final class Controller
         $digState = Leads::digState($lead);
         $owner = Users::find((int) $lead['user_id']);
 
+        // Templates for the Send email dialog, as data its script fills from.
+        $templates = array_map(static fn (array $t): array => [
+            'id' => (int) $t['id'],
+            'name' => (string) $t['name'],
+            'subject' => (string) $t['subject'],
+            'body' => (string) $t['body'],
+            'attachments' => array_map(
+                static fn (string $p): array => ['path' => $p, 'name' => basename($p)],
+                \Prospector\Templates::attachments($t)
+            ),
+        ], \Prospector\Templates::visibleTo(Auth::user()));
+
         View::page('lead', array_merge([
+            'emailTemplates' => $templates,
             'title' => (string) $lead['company'],
             'lead' => $lead,
             'activities' => Leads::activities($id),
@@ -630,11 +642,11 @@ final class Controller
      *
      * @param array<string, mixed> $lead
      */
-    private static function startDig(int $id, array $lead): never
+    private static function startDig(int $id, array $lead, ?string $then = null): never
     {
         Leads::startDig($id);
 
-        $back = View::url('leads/' . $id);
+        $back = View::url(ltrim($then ?? '/leads/' . $id, '/'));
 
         if (!Background::canDetach()) {
             // No FastCGI to hand the response to, so run it inline and hope the
@@ -642,7 +654,7 @@ final class Controller
             Background::extendLimits(300);
             $dug = Enrich::dig($lead);
             Leads::finishDig($id, $dug['ok'], $dug['findings'], $dug['message']);
-            self::redirect('/leads/' . $id);
+            self::redirect($then ?? '/leads/' . $id);
         }
 
         // 303 so the browser follows with a GET — the lead page then polls.
@@ -761,97 +773,6 @@ final class Controller
     }
 
     /**
-     * Send one written message to every lead that was ticked.
-     *
-     * Backgrounded, because forty sends are forty round trips to GoHighLevel
-     * and the request would time out somewhere in the twenties, leaving nobody
-     * able to say which of them went. The response is handed back first and the
-     * work carries on behind it, exactly as a cadence build does.
-     */
-    public static function leadsEmail(): void
-    {
-        self::requireLogin();
-        self::requireCsrf();
-
-        $back = Request::input('return', '/leads');
-        $ids = Request::ints('ids');
-
-        if ($ids === []) {
-            self::flash('error', 'Nothing was sent — no leads were selected.');
-            self::redirect($back);
-        }
-
-        $leads = [];
-        foreach ($ids as $id) {
-            $lead = Leads::find($id);
-            if ($lead !== null && Auth::canAccessUser((int) $lead['user_id'])) {
-                $leads[] = $lead;
-            }
-        }
-
-        $triage = Direct::triage($leads);
-
-        if ($triage['ready'] === []) {
-            self::flash('error', $triage['blocked'] === []
-                ? 'Nothing was sent — none of those leads could be reached.'
-                : 'Nothing was sent. ' . self::describeBlocked($triage['blocked']));
-            self::redirect($back);
-        }
-
-        $message = [
-            'channel' => 'Email',
-            'subject' => Request::raw('subject'),
-            'body' => Request::raw('body'),
-            'attachments' => self::attachmentPaths(),
-        ];
-
-        $actorId = Auth::id();
-        $ready = $triage['ready'];
-        $count = count($ready);
-
-        $note = $count . ' ' . ($count === 1 ? 'email is' : 'emails are') . ' going out now.';
-        if ($triage['blocked'] !== []) {
-            $note .= ' ' . self::describeBlocked($triage['blocked']);
-        }
-        $note .= ' Each one lands on its own lead as it sends.';
-
-        self::flash('success', $note);
-
-        $target = View::url(ltrim($back, '/'));
-
-        if (!Background::canDetach()) {
-            // No FastCGI to hand the response to. Do it inline and hope the
-            // host is patient; still redirects, so a refresh cannot re-send.
-            Background::extendLimits(1800);
-            Direct::sendMany($ready, $message, $actorId);
-            self::redirect($back);
-        }
-
-        Background::respondThenContinue('', 303, ['Location' => $target]);
-
-        // The session lock has to go before a long run, or every other request
-        // from this browser queues behind it.
-        session_write_close();
-
-        Direct::sendMany($ready, $message, $actorId);
-        exit;
-    }
-
-    /**
-     * @param array<string, int> $blocked
-     */
-    private static function describeBlocked(array $blocked): string
-    {
-        $parts = [];
-
-        foreach ($blocked as $reason => $count) {
-            $parts[] = $count . ' skipped — ' . lcfirst(rtrim($reason, '.'));
-        }
-
-        return implode('; ', $parts) . '.';
-    }
-
-    /**
      * Attachment paths from the compose form, kept only if the file is really
      * there. The form posts paths rather than files, because the files were
      * uploaded while the message was being written.
@@ -897,6 +818,30 @@ final class Controller
         }
 
         $stored = Attachment::store($file);
+
+        self::json($stored, $stored['ok'] ? 200 : 422);
+    }
+
+    /**
+     * A picture for the body of an email: picked with the toolbar button,
+     * dropped on the message, or pasted (which arrives as a data: URI, since
+     * that is what the clipboard gives a page).
+     */
+    public static function inlineImageUpload(): void
+    {
+        self::requireLogin();
+        self::requireCsrf();
+
+        $file = $_FILES['file'] ?? null;
+        $data = Request::raw('data');
+
+        if (is_array($file)) {
+            $stored = \Prospector\InlineImage::store($file);
+        } elseif ($data !== '') {
+            $stored = \Prospector\InlineImage::storeData($data);
+        } else {
+            self::json(['ok' => false, 'message' => 'No picture arrived.'], 400);
+        }
 
         self::json($stored, $stored['ok'] ? 200 : 422);
     }
@@ -1099,6 +1044,8 @@ final class Controller
                 'values' => $values,
                 'errors' => $errors,
                 'targetUserId' => $targetUserId,
+                // A listing picked before the save failed stays picked.
+                'gbp' => self::postedListing(),
             ]);
         };
 
@@ -1159,6 +1106,14 @@ final class Controller
         Runs::recount($runId);
         Leads::addActivity($id, Auth::id(), 'created', 'Added by hand by ' . (string) (Auth::user()['name'] ?? 'someone'));
 
+        // The Google listing picked on the form, kept as context on the lead.
+        $listing = self::postedListing();
+        if ($listing['name'] !== '') {
+            Leads::attachListing($id, $listing);
+            Leads::addActivity($id, Auth::id(), 'note', 'Linked to the Google listing for ' . $listing['name']
+                . ($listing['address'] !== '' ? ' (' . $listing['address'] . ')' : ''));
+        }
+
         // Deliberately after the lead exists: setStatus writes its own activity
         // entry and fires the disposition automations, which is exactly what
         // should happen when someone records a lead they have already spoken to.
@@ -1173,13 +1128,55 @@ final class Controller
         // Entering a stack of cards after an event is the normal case, so
         // "save and add another" comes back to an empty form rather than
         // making someone navigate back for each one.
+        // Then dig: whatever is missing — the decision maker, their email, a
+        // direct line, LinkedIn — is looked for straight away, in the
+        // background, and offered on the lead page to accept or not. Nothing
+        // is written to the lead without somebody accepting it.
+        $fresh = Leads::find($id);
+        $dig = $fresh !== null && \Prospector\Support\Settings::anthropicKey() !== '' && Request::raw('no_dig') === '';
+
         if (Request::raw('and_another') !== '') {
-            self::flash('success', 'Saved ' . $label . '. Next one.');
-            self::redirect('/leads/new' . ($ownerId !== Auth::id() ? '?user_id=' . $ownerId : ''));
+            self::flash('success', 'Saved ' . $label . '.' . ($dig ? ' Digging for their details in the background.' : '') . ' Next one.');
+            $next = '/leads/new' . ($ownerId !== Auth::id() ? '?user_id=' . $ownerId : '');
+            $dig ? self::startDig($id, $fresh, $next) : self::redirect($next);
         }
 
-        self::flash('success', 'Added ' . $label . '.');
-        self::redirect('/leads/' . $id);
+        self::flash('success', 'Added ' . $label . '.' . ($dig ? ' Digging for their contact details now — results appear here in a minute.' : ''));
+        $dig ? self::startDig($id, $fresh) : self::redirect('/leads/' . $id);
+    }
+
+    /**
+     * The Google listing posted with the new-lead form, cleaned.
+     *
+     * @return array{name: string, place_id: string, maps_url: string, category: string, rating: string, reviews: int, address: string}
+     */
+    private static function postedListing(): array
+    {
+        $raw = $_POST['gbp'] ?? [];
+        $raw = is_array($raw) ? $raw : [];
+        $get = static fn (string $k, int $max = 255): string => mb_substr(trim((string) ($raw[$k] ?? '')), 0, $max);
+
+        $maps = $get('maps_url', 500);
+        $rating = (float) $get('rating');
+
+        return [
+            'name' => $get('name'),
+            'place_id' => preg_match('/^[A-Za-z0-9_-]{1,190}$/', $get('place_id')) === 1 ? $get('place_id') : '',
+            'maps_url' => preg_match('#^https://(www\.)?(google\.[a-z.]+|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl)/#i', $maps) === 1 ? $maps : '',
+            'category' => $get('category', 120),
+            'rating' => $rating >= 1 && $rating <= 5 ? (string) $rating : '',
+            'reviews' => max(0, (int) $get('reviews')),
+            'address' => $get('address'),
+        ];
+    }
+
+    /** Find Google listings for the new-lead form. Answers JSON. */
+    public static function leadsLookup(): void
+    {
+        self::requireLogin();
+
+        $result = \Prospector\GoogleBusiness::search(Request::raw('q'), Request::raw('near'));
+        self::json($result, $result['ok'] ? 200 : 422);
     }
 
     public static function leadsImport(): void
@@ -1843,7 +1840,7 @@ final class Controller
         // often brings a trailing space or line break, and Anthropic rejects
         // the whole thing as invalid.
         $keyNotice = null;
-        foreach (['anthropic_api_key', 'smtp_password', 'ghl_token', 'local_model_key', 'mailgun_api_key'] as $secret) {
+        foreach (['anthropic_api_key', 'smtp_password', 'ghl_token', 'local_model_key', 'mailgun_api_key', 'google_places_key'] as $secret) {
             $new = trim(Request::raw($secret));
             if ($new === '') {
                 continue;
@@ -1865,6 +1862,10 @@ final class Controller
             }
 
             $values[$secret] = $new;
+        }
+
+        if (Request::bool('clear_google_places_key')) {
+            $values['google_places_key'] = '';
         }
 
         if (Request::bool('clear_ghl_token')) {
@@ -2212,6 +2213,8 @@ final class Controller
             // Follow-ups due for whoever is looking. A one-off view from the
             // top bar, never remembered — it changes by the hour.
             'due_for' => Request::input('due') === '1' ? Auth::id() : null,
+            // New replies, from the top bar. One-off like due_for.
+            'replied' => Request::input('replied') === '1',
             // Whose reminders the rows' follow-up tags describe.
             'viewer_id' => Auth::id(),
         ];

@@ -21,6 +21,7 @@ final class Settings
         'worker_token',
         'local_model_key',
         'mailgun_api_key',
+        'google_places_key',
     ];
 
     private const DEFAULTS = [
@@ -36,6 +37,7 @@ final class Settings
         'mailgun_api_key' => '',
         'mailgun_domain' => '',
         'mailgun_region' => 'us',
+        'google_places_key' => '',
         'ghl_token' => '',
         'ghl_location_id' => '',
         'ghl_pipeline_id' => '',

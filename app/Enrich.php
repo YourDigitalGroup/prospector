@@ -213,6 +213,11 @@ final class Enrich
         $add('Known contact name', $lead['decision_maker'] ?? null);
         $add('Known title', $lead['title'] ?? null);
         $add('Known main phone', $lead['phone'] ?? null);
+        // From the Google listing picked when the lead was added: where they
+        // are and what Google files them under narrows the search a lot.
+        $add('Street address', $lead['address'] ?? null);
+        $add('Google category', $lead['gbp_category'] ?? null);
+        $add('Google Maps listing', $lead['gbp_url'] ?? null);
 
         $wanted = [];
         if (trim((string) ($lead['email'] ?? '')) === '') {

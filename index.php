@@ -11,6 +11,7 @@ require __DIR__ . '/app/bootstrap.php';
 use Prospector\Api;
 use Prospector\Auth;
 use Prospector\Http\Controller;
+use Prospector\Http\Mailroom;
 use Prospector\Http\Outbox;
 use Prospector\Http\Workspace;
 use Prospector\Support;
@@ -39,6 +40,8 @@ Support\Settings::rememberPublicUrl(View::baseUrl());
 // only one.
 if (Auth::check()) {
     \Prospector\Reminders::sweepAfterResponse();
+    // And replies that came back through GoHighLevel, every few minutes.
+    \Prospector\Replies::sweepAfterResponse();
 }
 
 // An admin viewing as someone else can look but not change anything.
@@ -73,6 +76,31 @@ try {
         exit;
     }
 
+    // Email to a list: /emails/{id}, /emails/{id}/review, /emails/{id}/test,
+    // /emails/{id}/send, /emails/{id}/item/{item}[/remove|/restore].
+    if (preg_match('#^/emails/(\d+)(?:/(review|test|send|item)(?:/(\d+)(?:/(remove|restore))?)?)?$#', $path, $m) === 1) {
+        $id = (int) $m[1];
+        $step = $m[2] ?? '';
+        $itemId = (int) ($m[3] ?? 0);
+        $itemAction = $m[4] ?? '';
+
+        match (true) {
+            $step === '' => Mailroom::compose($id),
+            $step === 'review' => Mailroom::review($id),
+            $step === 'test' && $method === 'POST' => Mailroom::test($id),
+            $step === 'send' && $method === 'POST' => Mailroom::deliver($id),
+            $step === 'item' && $itemId > 0 && $itemAction === '' => Mailroom::editItem($id, $itemId),
+            $step === 'item' && $itemId > 0 && $method === 'POST' => Mailroom::itemAction($id, $itemId, $itemAction),
+            default => Controller::redirect('/emails/' . $id . '/review'),
+        };
+        exit;
+    }
+
+    if (preg_match('#^/templates/(\d+|new)$#', $path, $m) === 1) {
+        Mailroom::template($m[1] === 'new' ? 0 : (int) $m[1]);
+        exit;
+    }
+
     if (preg_match('#^/runs/(\d+)$#', $path, $m) === 1) {
         Controller::run((int) $m[1]);
         exit;
@@ -90,14 +118,20 @@ try {
         $path === '/leads' => Controller::leads(),
         $path === '/leads/export' => Controller::leadsExport(),
         $path === '/leads/new' => Controller::leadsNew(),
+        $path === '/leads/lookup' => Controller::leadsLookup(),
         $path === '/leads/import' => Controller::leadsImport(),
         // Named with real extensions so the browser and Excel both know what
         // they just downloaded.
         $path === '/leads/sample.csv' => Controller::leadsSample('csv'),
         $path === '/leads/sample.json' => Controller::leadsSample('json'),
         $path === '/leads/bulk' && $method === 'POST' => Controller::leadsBulk(),
-        $path === '/leads/email' && $method === 'POST' => Controller::leadsEmail(),
         $path === '/attachments' && $method === 'POST' => Controller::attachmentUpload(),
+        $path === '/attachments/image' && $method === 'POST' => Controller::inlineImageUpload(),
+
+        $path === '/emails' => Mailroom::index(),
+        $path === '/emails/start' && $method === 'POST' => Mailroom::start(),
+        $path === '/templates' => Mailroom::templates(),
+        $path === '/signature' => Mailroom::signature(),
 
         $path === '/runs' => Controller::runs(),
         $path === '/runs/start' && $method === 'POST' => Controller::runStart(),

@@ -662,7 +662,7 @@ final class Leads
         }
 
         $rows = Database::all(
-            'SELECT id, company, user_id, ghl_contact_id, status FROM leads
+            'SELECT id, company, user_id, ghl_contact_id, status, reply_at FROM leads
              WHERE ghl_contact_id IN (' . implode(',', $placeholders) . ')',
             $params
         );
@@ -720,6 +720,11 @@ final class Leads
         }
 
         // Follow-ups that have come due for one person and are not dealt with.
+        // People who wrote back and whose lead has not been opened since.
+        if (!empty($filters['replied'])) {
+            $where[] = 'l.reply_at IS NOT NULL AND (l.reply_seen_at IS NULL OR l.reply_seen_at < l.reply_at)';
+        }
+
         if (!empty($filters['due_for'])) {
             $where[] = 'EXISTS (SELECT 1 FROM reminders r WHERE r.lead_id = l.id AND r.user_id = :due_for
                            AND r.done_at IS NULL AND r.due_at <= :due_now)';
@@ -1332,6 +1337,24 @@ final class Leads
              WHERE id = :id AND user_id = :viewer AND opened_at IS NULL',
             ['now' => Clock::now(), 'id' => $leadId, 'viewer' => $viewerId]
         );
+    }
+
+    /**
+     * Keep the Google Business Profile picked when the lead was added.
+     *
+     * @param array{name: string, place_id: string, maps_url: string, category: string, rating: string, reviews: int, address: string} $listing
+     */
+    public static function attachListing(int $leadId, array $listing): void
+    {
+        Database::update('leads', [
+            'gbp_place_id' => $listing['place_id'] !== '' ? $listing['place_id'] : null,
+            'gbp_url' => $listing['maps_url'] !== '' ? $listing['maps_url'] : null,
+            'gbp_category' => $listing['category'] !== '' ? $listing['category'] : null,
+            'gbp_rating' => $listing['rating'] !== '' ? $listing['rating'] : null,
+            'gbp_reviews' => $listing['reviews'] > 0 ? $listing['reviews'] : null,
+            'address' => $listing['address'] !== '' ? $listing['address'] : null,
+            'updated_at' => Clock::now(),
+        ], ['id' => $leadId]);
     }
 
     public static function markSyncedToGhl(int $leadId, string $contactId): void

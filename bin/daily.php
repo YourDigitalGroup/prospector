@@ -149,6 +149,14 @@ if ($reminders['sent'] > 0 || $reminders['failed'] > 0) {
     }
 }
 
+$replies = \Prospector\Replies::sweep(true);
+if ($replies['found'] > 0 || $replies['errors'] !== []) {
+    $say(sprintf('  reply  %d new.', $replies['found']));
+    foreach ($replies['errors'] as $error) {
+        $say('        ' . $error);
+    }
+}
+
 $outreach = Emails::sendDue();
 
 if ($outreach['sent'] > 0 || $outreach['failed'] > 0 || $outreach['held'] > 0) {

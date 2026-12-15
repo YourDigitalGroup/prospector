@@ -15,7 +15,7 @@ use Prospector\Support\View;
  * @var list<array<string, mixed>> $owners
  * @var bool $ghlReady
  * @var list<array<string, mixed>> $workflows
- * @var string $bulkSignatureHtml
+ * @var list<array<string, mixed>> $emailTemplates
  * @var string $csrf
  */
 
@@ -36,6 +36,7 @@ $query = array_filter([
     'unopened' => !empty($filters['unopened']) ? '1' : '',
     'contacted' => $filters['contacted'] ?? '',
     'due' => !empty($filters['due_for']) ? '1' : '',
+    'replied' => !empty($filters['replied']) ? '1' : '',
 ], static fn ($v): bool => $v !== '' && $v !== null);
 
 // The one-click "who have I been in touch with" switch. It keeps every other
@@ -64,10 +65,12 @@ $returnTo = '/leads' . ($query !== [] ? '?' . http_build_query($query) : '');
 
 <div class="page-head">
     <div>
-        <h1><?= !empty($filters['due_for']) ? 'Follow-ups due' : 'Leads' ?></h1>
+        <h1><?= !empty($filters['due_for']) ? 'Follow-ups due' : (!empty($filters['replied']) ? 'New replies' : 'Leads') ?></h1>
         <div class="sub">
             <?= number_format($total) ?> <?= $total === 1 ? 'lead' : 'leads' ?> match
-            <?php if (!empty($filters['due_for'])): ?>
+            <?php if (!empty($filters['replied'])): ?>
+                — people who wrote back since their lead was last opened. Open one to read it; it drops off this list.
+            <?php elseif (!empty($filters['due_for'])): ?>
                 — reminders you set that have come due. Log a call or email, or mark one done, and it drops off.
             <?php elseif (($filters['contacted'] ?? '') === '1'): ?>
                 — ones you have called, emailed, texted or met
@@ -423,6 +426,9 @@ $returnTo = '/leads' . ($query !== [] ? '?' . http_build_query($query) : '');
                                          also lives in is one of the ones the one-line phone row
                                          replaces, so without this it is invisible on exactly the
                                          screen the list gets worked from. */ ?>
+                                <?php if (\Prospector\Replies::showsTag($lead)): ?>
+                                    <span class="tag-reply tag-trailing<?= \Prospector\Replies::isNew($lead) ? ' is-new' : '' ?>" title="<?= View::e((string) ($lead['reply_excerpt'] ?? '')) ?>">Replied · <?= View::e(Leads::sinceLabel((string) $lead['reply_at'])) ?></span>
+                                <?php endif; ?>
                                 <?php if (!empty($lead['last_action'])): ?>
                                     <span class="tag-action tag-trailing" title="<?= View::e(Leads::actionLabel((string) $lead['last_action'])) ?>, <?= View::e(Clock::display((string) $lead['last_action_at'], 'M j, Y')) ?>"><?= View::e(Leads::actionShort((string) $lead['last_action']) . ' · ' . Leads::sinceLabel((string) $lead['last_action_at'])) ?></span>
                                 <?php endif; ?>
@@ -459,8 +465,8 @@ $returnTo = '/leads' . ($query !== [] ? '?' . http_build_query($query) : '');
                                          Built on one line: a pill laid out across several lines of
                                          template carries dozens of spaces inside it, which is where
                                          the uneven gaps came from. */ ?>
-                                <?php if (!empty($lead['last_action']) || !empty($lead['next_reminder_at'])): ?>
-                                    <div class="tag-row"><?php if (!empty($lead['last_action'])): ?><span class="tag-action" title="<?= View::e(Clock::display((string) $lead['last_action_at'], 'M j, Y')) ?>"><?= View::e(Leads::actionLabel((string) $lead['last_action']) . ' · ' . Leads::sinceLabel((string) $lead['last_action_at'])) ?></span><?php endif; ?><?php if (!empty($lead['next_reminder_at'])): ?><?php $reminderDue = \Prospector\Reminders::isDue(['due_at' => $lead['next_reminder_at']]); ?> <span class="tag-reminder<?= $reminderDue ? ' is-due' : '' ?>" title="Follow-up reminder"><?= View::e(($reminderDue ? 'Follow up now' : 'Follow up ' . Clock::display((string) $lead['next_reminder_at'], 'D M j'))) ?></span><?php endif; ?></div>
+                                <?php if (!empty($lead['last_action']) || !empty($lead['next_reminder_at']) || \Prospector\Replies::showsTag($lead)): ?>
+                                    <div class="tag-row"><?php if (\Prospector\Replies::showsTag($lead)): ?><span class="tag-reply<?= \Prospector\Replies::isNew($lead) ? ' is-new' : '' ?>" title="<?= View::e((string) ($lead['reply_excerpt'] ?? '')) ?>">Replied · <?= View::e(Leads::sinceLabel((string) $lead['reply_at'])) ?></span><?php endif; ?><?php if (!empty($lead['last_action'])): ?><span class="tag-action" title="<?= View::e(Clock::display((string) $lead['last_action_at'], 'M j, Y')) ?>"><?= View::e(Leads::actionLabel((string) $lead['last_action']) . ' · ' . Leads::sinceLabel((string) $lead['last_action_at'])) ?></span><?php endif; ?><?php if (!empty($lead['next_reminder_at'])): ?><?php $reminderDue = \Prospector\Reminders::isDue(['due_at' => $lead['next_reminder_at']]); ?> <span class="tag-reminder<?= $reminderDue ? ' is-due' : '' ?>" title="Follow-up reminder"><?= View::e(($reminderDue ? 'Follow up now' : 'Follow up ' . Clock::display((string) $lead['next_reminder_at'], 'D M j'))) ?></span><?php endif; ?></div>
                                 <?php endif; ?>
                                 <?php if (!empty($lead['email'])): ?>
                                     <div class="cell-sub">
@@ -507,9 +513,11 @@ $returnTo = '/leads' . ($query !== [] ? '?' . http_build_query($query) : '');
                  is invalid and the browser silently drops the inner one, which
                  would post the compose fields to the bulk endpoint. They pick up
                  the ticked leads through app.js instead. */ ?>
-        <dialog class="sheet" id="bulk-compose">
-            <form method="post" action="<?= View::e(View::url('leads/email')) ?>"
-                  data-busy="Sending…" data-bulk-recipients>
+        <?php /* "Send an email" asks one question — which template — and then
+                 hands over to the email screens, where every email is
+                 previewed, tested and fixed before anything goes. */ ?>
+        <dialog class="sheet sheet-sm" id="bulk-compose">
+            <form method="post" action="<?= View::e(View::url('emails/start')) ?>" data-bulk-recipients>
                 <input type="hidden" name="csrf" value="<?= View::e($csrf) ?>">
                 <input type="hidden" name="return" value="<?= View::e($returnTo) ?>">
 
@@ -520,29 +528,34 @@ $returnTo = '/leads' . ($query !== [] ? '?' . http_build_query($query) : '');
 
                 <div class="sheet-body">
                     <p class="hint">
-                        One email each, not one email to everybody: each person sees only
-                        their own address, and anything you insert below is filled in from
-                        their own record.
+                        One email each, from you to that person alone. You'll see every one
+                        before it goes, and can test and fix them first.
                     </p>
-
-                    <div class="field">
-                        <label for="bulk-subject">Subject</label>
-                        <input type="text" id="bulk-subject" name="subject" maxlength="255"
-                               placeholder="A quick thought for {{contact.company_name}}">
-                    </div>
-
-                    <?php
-                    $id = 'bulk';
-                    $signatureHtml = $bulkSignatureHtml;
-                    $signatureLink = View::url('ghl/connect');
-                    require __DIR__ . '/partials/composer.php';
-                    ?>
+                    <fieldset class="bare template-choices">
+                        <legend>Start from</legend>
+                        <label class="template-choice">
+                            <input type="radio" name="template_id" value="0" checked>
+                            <span><strong>A blank email</strong><span class="dim">Write it from scratch</span></span>
+                        </label>
+                        <?php foreach ($emailTemplates as $template): ?>
+                            <label class="template-choice">
+                                <input type="radio" name="template_id" value="<?= (int) $template['id'] ?>">
+                                <span>
+                                    <strong><?= View::e($template['name']) ?></strong>
+                                    <span class="dim truncate"><?= View::e((string) $template['subject'] ?: '(no subject)') ?></span>
+                                </span>
+                            </label>
+                        <?php endforeach; ?>
+                    </fieldset>
+                    <?php if ($emailTemplates === []): ?>
+                        <p class="hint mb-0">No templates yet — <a href="<?= View::e(View::url('templates/new')) ?>">make one</a>, or save the one you write as a template.</p>
+                    <?php endif; ?>
                 </div>
 
                 <div class="sheet-foot">
                     <button type="submit" class="btn btn-send">
                         <?php $name = 'mail'; $size = 15; require __DIR__ . '/partials/icon.php'; ?>
-                        Send to <span data-bulk-recipient-count>the selected</span>
+                        Next: write &amp; preview
                     </button>
                     <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
                 </div>

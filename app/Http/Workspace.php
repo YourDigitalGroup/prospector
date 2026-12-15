@@ -335,7 +335,7 @@ final class Workspace
 
             if (!$upload['ok']) {
                 Controller::flash('error', $upload['message']);
-                Controller::redirect(self::link('/ghl/connect', $user));
+                Controller::redirect(self::link(Request::input('return') === '/signature' ? '/signature' : '/ghl/connect', $user));
             }
 
             // The old one goes only once the new one is safely written.
@@ -363,7 +363,9 @@ final class Workspace
             : 'Signature saved.';
 
         Controller::flash('success', implode(' ', $notes));
-        Controller::redirect(self::link('/ghl/connect', $user));
+        Controller::redirect(Request::input('return') === '/signature'
+            ? self::link('/signature', $user)
+            : self::link('/ghl/connect', $user));
     }
 
     public static function connectSave(): void

@@ -511,6 +511,40 @@ $secretSet = static fn (string $key): bool => Settings::hasSecret($key);
                 </div>
             </div>
 
+            <div class="card" id="google">
+                <div class="card-head">
+                    <h2>Google Business Profile lookup</h2>
+                    <?php if ($secretSet('google_places_key')): ?>
+                        <span class="pill"><span class="dot ok"></span> Key saved</span>
+                    <?php else: ?>
+                        <span class="pill"><span class="dot warn"></span> Using web search</span>
+                    <?php endif; ?>
+                </div>
+                <div class="card-body">
+                    <p class="dim">
+                        When someone adds a lead, <strong>Find it on Google</strong> looks up the business's
+                        listing so they can pick the right one. With a Google Places API key it reads Google's own
+                        listing data — instant and exact, about 3 cents a search. Without one, Claude finds the
+                        listing with web search instead: it works, but takes half a minute.
+                    </p>
+                    <div class="field">
+                        <label for="google_places_key">Google Places API key</label>
+                        <input type="password" id="google_places_key" name="google_places_key" autocomplete="new-password"
+                               placeholder="<?= $secretSet('google_places_key') ? 'Saved — type a new key to replace it' : 'AIza…' ?>">
+                        <div class="hint">
+                            In Google Cloud Console: enable <strong>Places API (New)</strong>, then create an API key
+                            under Credentials and restrict it to that API.
+                        </div>
+                    </div>
+                    <?php if ($secretSet('google_places_key')): ?>
+                        <div class="check">
+                            <input type="checkbox" id="clear_google_places_key" name="clear_google_places_key" value="1">
+                            <label for="clear_google_places_key">Remove the key and use web search</label>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+
             <div class="card">
                 <div class="card-head">
                     <h2>GoHighLevel</h2>

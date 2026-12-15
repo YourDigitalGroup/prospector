@@ -184,6 +184,51 @@ final class Schema
                 created_at VARCHAR(25) NOT NULL,
                 updated_at VARCHAR(25) NOT NULL
             ){$suffix}",
+
+            // Saved emails to start from. Owned by whoever wrote one; shared
+            // ones are offered to the whole team.
+            "CREATE TABLE IF NOT EXISTS email_templates (
+                id {$id},
+                user_id {$fk} NOT NULL,
+                name VARCHAR(190) NOT NULL,
+                subject VARCHAR(255) NULL,
+                body TEXT NULL,
+                attachments TEXT NULL,
+                shared INTEGER NOT NULL DEFAULT 0,
+                created_at VARCHAR(25) NOT NULL,
+                updated_at VARCHAR(25) NOT NULL
+            ){$suffix}",
+
+            // One email written once and sent to a list, one message per
+            // person. Lives as a draft while it is previewed, tested and fixed.
+            "CREATE TABLE IF NOT EXISTS email_sends (
+                id {$id},
+                user_id {$fk} NOT NULL,
+                template_id {$fk} NULL,
+                subject VARCHAR(255) NULL,
+                body TEXT NULL,
+                attachments TEXT NULL,
+                signature INTEGER NOT NULL DEFAULT 1,
+                status VARCHAR(20) NOT NULL DEFAULT 'draft',
+                started_at VARCHAR(25) NULL,
+                finished_at VARCHAR(25) NULL,
+                created_at VARCHAR(25) NOT NULL,
+                updated_at VARCHAR(25) NOT NULL
+            ){$suffix}",
+
+            // Who it goes to. subject/body are set only when this one person's
+            // email was edited by hand, and then hold their finished email.
+            "CREATE TABLE IF NOT EXISTS email_send_items (
+                id {$id},
+                send_id {$fk} NOT NULL,
+                lead_id {$fk} NOT NULL,
+                subject VARCHAR(255) NULL,
+                body TEXT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                error TEXT NULL,
+                sent_at VARCHAR(25) NULL,
+                created_at VARCHAR(25) NOT NULL
+            ){$suffix}",
         ];
 
         foreach ($tables as $sql) {
@@ -214,6 +259,9 @@ final class Schema
             'CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders (done_at, sent_at, due_at)',
             'CREATE INDEX IF NOT EXISTS idx_reminders_lead ON reminders (lead_id, done_at)',
             'CREATE INDEX IF NOT EXISTS idx_reminders_user ON reminders (user_id, done_at, due_at)',
+            'CREATE INDEX IF NOT EXISTS idx_templates_owner ON email_templates (user_id)',
+            'CREATE INDEX IF NOT EXISTS idx_sends_owner ON email_sends (user_id, status)',
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_send_items_pair ON email_send_items (send_id, lead_id)',
         ];
 
         // Columns first: an index cannot span a column that is not there yet, and
@@ -314,6 +362,22 @@ final class Schema
             // rather than per browser session: it should hold until they clear
             // it, not until they sign out.
             ['users', 'lead_filters', 'TEXT NULL'],
+            // The addresses this person last sent test emails to, offered
+            // again next time.
+            ['users', 'test_emails', 'TEXT NULL'],
+            // Replies. reply_at is the latest message from them, found in the
+            // GoHighLevel conversation; reply_seen_at is when the owner opened
+            // the lead after it. Newer reply than sighting = a new reply.
+            ['leads', 'reply_at', 'VARCHAR(25) NULL'],
+            ['leads', 'reply_seen_at', 'VARCHAR(25) NULL'],
+            ['leads', 'reply_excerpt', 'TEXT NULL'],
+            // The Google Business Profile picked when the lead was added.
+            ['leads', 'address', 'VARCHAR(255) NULL'],
+            ['leads', 'gbp_place_id', 'VARCHAR(190) NULL'],
+            ['leads', 'gbp_url', 'VARCHAR(500) NULL'],
+            ['leads', 'gbp_category', 'VARCHAR(120) NULL'],
+            ['leads', 'gbp_rating', 'VARCHAR(10) NULL'],
+            ['leads', 'gbp_reviews', 'INTEGER NULL'],
         ]);
 
         self::normaliseVerticals();

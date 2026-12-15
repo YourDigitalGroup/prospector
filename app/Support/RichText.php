@@ -54,6 +54,9 @@ final class RichText
         'li' => [],
         'blockquote' => ['style'],
         'a' => ['href', 'target', 'rel'],
+        // Only pictures hosted here survive: see scrubAttributes() and
+        // InlineImage::isOurs().
+        'img' => ['src', 'alt', 'width', 'style'],
     ];
 
     /**
@@ -73,6 +76,12 @@ final class RichText
         'text-decoration' => '/^(none|underline|line-through)$/',
         'text-align' => '/^(left|right|center|justify)$/',
         'color' => '/^(#[0-9a-f]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/i',
+        // For pictures: how wide they sit, and nothing that could position them.
+        'width' => '/^(\d{1,4}px|\d{1,3}%|auto)$/',
+        'max-width' => '/^(\d{1,4}px|100%)$/',
+        'height' => '/^(\d{1,4}px|auto)$/',
+        'display' => '/^(block|inline-block)$/',
+        'border-radius' => '/^\d{1,2}px$/',
     ];
 
     /** Longer than any email anybody writes in a compose box. */
@@ -159,6 +168,11 @@ final class RichText
     /** Is there anything here beyond whitespace and empty tags? */
     public static function isEmpty(string $html): bool
     {
+        // A message that is only a picture is still a message.
+        if (stripos($html, '<img') !== false) {
+            return false;
+        }
+
         return self::toText($html) === '';
     }
 
@@ -239,6 +253,28 @@ final class RichText
 
             if ($lower === 'href' && !self::isSafeHref($value)) {
                 $element->removeAttribute($name);
+            }
+
+            if ($lower === 'width' && preg_match('/^\d{1,4}$/', $value) !== 1) {
+                $element->removeAttribute($name);
+            }
+        }
+
+        // A picture from anywhere but here goes entirely — a data: URI no mail
+        // client will draw, a third-party tracking pixel, a link that breaks
+        // the day somebody else's site moves. Removed rather than left as an
+        // empty box, so what is sent matches what the preview shows.
+        if (strtolower($element->tagName) === 'img') {
+            if (!\Prospector\InlineImage::isOurs($element->getAttribute('src'))) {
+                $element->parentNode?->removeChild($element);
+
+                return;
+            }
+
+            // Never wider than the reading pane, whatever was typed.
+            $style = $element->getAttribute('style');
+            if (!str_contains($style, 'max-width')) {
+                $element->setAttribute('style', ltrim($style . ';max-width:100%', ';'));
             }
         }
 

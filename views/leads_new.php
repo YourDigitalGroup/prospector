@@ -16,6 +16,7 @@ use Prospector\Support\View;
  * @var array<string, string>        $errors
  * @var list<array<string, mixed>>   $owners
  * @var int                          $targetUserId
+ * @var array<string, string>        $gbp           a Google listing picked before a failed save
  */
 ?>
 
@@ -66,6 +67,8 @@ use Prospector\Support\View;
             </div>
         </div>
     <?php endif; ?>
+
+    <?php require __DIR__ . '/partials/gbp_lookup.php'; ?>
 
     <?php require __DIR__ . '/partials/lead_fields.php'; ?>
 

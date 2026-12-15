@@ -91,6 +91,16 @@ if ($reminders['sent'] > 0 || $reminders['failed'] > 0) {
     Background::log(sprintf('Cron reminders: %d sent, %d failed.', $reminders['sent'], $reminders['failed']));
 }
 
+// Replies: whoever wrote back since the last look. Read-only on the
+// GoHighLevel side, so the weekend rule has nothing to say about it.
+$replies = \Prospector\Replies::sweep(true);
+if ($replies['found'] > 0 || $replies['errors'] !== []) {
+    $lines[] = sprintf('Replies: %d new.', $replies['found']);
+    foreach ($replies['errors'] as $error) {
+        $lines[] = '  - ' . $error;
+    }
+}
+
 if ($weekdaysOnly && Clock::isWeekend($now) && !$force) {
     $lines[] = 'Weekend — queued outreach waits for a weekday.';
 } else {
